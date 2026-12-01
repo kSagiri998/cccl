@@ -1,7 +1,12 @@
+#include <thrust/device_vector.h>
 #include <thrust/execution_policy.h>
 #include <thrust/reduce.h>
 
 #include <cuda/iterator>
+
+#if _CCCL_HAS_NVFP16()
+#  include <cuda_fp16.h>
+#endif // _CCCL_HAS_NVFP16()
 
 #include <unittest/unittest.h>
 
@@ -116,3 +121,14 @@ void TestReduceLargeInput()
 }
 DECLARE_UNITTEST(TestReduceLargeInput);
 #endif
+
+#if _CCCL_HAS_NVFP16()
+void TestReduceHalfProxyToFloat()
+{
+  thrust::device_vector<__half> input(8193, __float2half_rn(1.0f));
+
+  ASSERT_EQUAL(thrust::reduce(input.begin(), input.end(), 0.0f), 8193.0f);
+  ASSERT_EQUAL(thrust::reduce(input.rbegin(), input.rend(), 0.0f), 8193.0f);
+}
+DECLARE_UNITTEST(TestReduceHalfProxyToFloat);
+#endif // _CCCL_HAS_NVFP16()
