@@ -23,6 +23,7 @@
 #include <cub/grid/grid_even_share.cuh>
 #include <cub/grid/grid_mapping.cuh>
 #include <cub/iterator/cache_modified_input_iterator.cuh>
+#include <cub/thread/thread_operators.cuh>
 #include <cub/util_device.cuh>
 #include <cub/util_type.cuh>
 
@@ -33,6 +34,7 @@
 #include <cuda/std/__functional/operations.h>
 #include <cuda/std/__memory/is_sufficiently_aligned.h>
 #include <cuda/std/__type_traits/conditional.h>
+#include <cuda/std/__type_traits/is_assignable.h>
 #include <cuda/std/__type_traits/is_pointer.h>
 #include <cuda/std/__type_traits/is_same.h>
 
@@ -256,6 +258,21 @@ struct AgentReduceImpl
   // Utility
   //---------------------------------------------------------------------
 
+  // Identity reduction may need two conversions: proxy to input value, then input value to accumulator.
+  _CCCL_DEVICE _CCCL_FORCEINLINE decltype(auto) scalar_load_op()
+  {
+    using Reference = decltype(d_wrapped_in[OffsetT{}]);
+    if constexpr (::cuda::std::is_same_v<TransformOp, ::cuda::std::identity>
+                  && !::cuda::std::is_assignable_v<AccumT&, Reference>)
+    {
+      return CastOp<InputT>{};
+    }
+    else
+    {
+      return (transform_op);
+    }
+  }
+
   // Whether the input is aligned with the vector type
   template <typename Iterator, bool AttemptVectorization = ATTEMPT_VECTORIZATION>
   [[nodiscard]] _CCCL_DEVICE_API static bool IsAligned(Iterator d_in) noexcept
@@ -338,7 +355,7 @@ struct AgentReduceImpl
     {
       // Scalar path: load items in striped fashion and reduce items within each thread stripe
       AccumT items[ITEMS_PER_THREAD];
-      load_transform_direct_striped<NumThreads>(lane_id, d_wrapped_in + block_offset, items, transform_op);
+      load_transform_direct_striped<NumThreads>(lane_id, d_wrapped_in + block_offset, items, scalar_load_op());
       thread_aggregate =
         IsFirstTile ? cub::ThreadReduce(items, reduction_op) : cub::ThreadReduce(items, reduction_op, thread_aggregate);
     }
@@ -360,7 +377,7 @@ struct AgentReduceImpl
     if (IsFirstTile && (thread_offset < valid_items))
     {
       thread_aggregate =
-        transform_op(d_wrapped_in[block_offset + thread_offset]); // NOLINT(bugprone-misplaced-widening-cast)
+        scalar_load_op()(d_wrapped_in[block_offset + thread_offset]); // NOLINT(bugprone-misplaced-widening-cast)
       thread_offset += NumThreads;
     }
 
